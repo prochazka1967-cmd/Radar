@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<title>Radar – měření rychlosti</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#0d1117;color:#e6edf3;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100%}
+header{display:flex;align-items:center;gap:8px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top));background:#161b22;border-bottom:1px solid #30363d}
+header h1{font-size:17px;flex:1;white-space:nowrap}
+header h1 span{color:#ff4d4d}
+button{font:inherit;border:1px solid #30363d;background:#21262d;color:#e6edf3;border-radius:10px;padding:8px 12px;cursor:pointer}
+button:active{transform:scale(.97)}
+button.primary{background:#238636;border-color:#2ea043}
+button.danger{background:#da3633;border-color:#f85149}
+button.on{background:#9e6a03;border-color:#d29922}
+#stage{position:relative;flex:1;background:#000;overflow:hidden}
+#stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#ov{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#readout{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.6);border-radius:14px;padding:6px 14px;text-align:right;pointer-events:none;min-width:120px}
+#readout .v{font-size:52px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:#4dff88}
+#readout .v.over{color:#ff4d4d}
+#readout .u{font-size:13px;opacity:.8}
+#status{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.6);border-radius:10px;padding:6px 10px;font-size:13px;pointer-events:none;max-width:55%}
+#controls{display:flex;flex-wrap:wrap;gap:8px;padding:10px;padding-bottom:max(10px,env(safe-area-inset-bottom));background:#161b22;border-top:1px solid #30363d;align-items:center}
+#controls button{flex:1;min-width:90px;padding:12px 8px;font-size:15px}
+#zoomWrap{display:none;width:100%;align-items:center;gap:8px;font-size:13px}
+#zoomWrap input{flex:1}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;z-index:20}
+.sheet.open{display:block}
+.sheet .box{position:absolute;left:0;right:0;bottom:0;max-height:88%;overflow:auto;background:#161b22;border-radius:18px 18px 0 0;padding:16px;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.sheet h2{font-size:18px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center}
+label.f{display:block;margin:12px 0 4px;font-size:14px;color:#8b949e}
+input[type=number]{width:100%;font:inherit;font-size:18px;padding:10px;border-radius:10px;border:1px solid #30363d;background:#0d1117;color:#e6edf3}
+input[type=range]{width:100%}
+.row{display:flex;gap:8px;align-items:center}
+.hint{font-size:13px;color:#8b949e;line-height:1.45;margin-top:6px}
+.rec{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #30363d;align-items:center}
+.rec img{width:110px;height:62px;object-fit:cover;border-radius:8px;background:#000;cursor:pointer}
+.rec .i{flex:1;font-size:13px;color:#8b949e}
+.rec .i b{font-size:20px;color:#4dff88}
+.rec .i b.over{color:#ff4d4d}
+.rec .a{display:flex;flex-direction:column;gap:4px}
+.rec .a button{padding:5px 8px;font-size:12px}
+#start{position:fixed;inset:0;background:#0d1117;z-index:30;overflow:auto;padding:22px;padding-top:max(22px,env(safe-area-inset-top))}
+#start h2{font-size:24px;margin-bottom:6px}
+#start ol{margin:14px 0 14px 20px;line-height:1.55;font-size:15px}
+#start li{margin-bottom:8px}
+#start .warn{background:#2d1b00;border:1px solid #9e6a03;border-radius:10px;padding:10px;font-size:13px;line-height:1.45;color:#f0c674}
+#start button{width:100%;padding:16px;font-size:18px;margin-top:16px}
+#viewer{position:fixed;inset:0;background:#000;z-index:40;display:none;align-items:center;justify-content:center}
+#viewer.open{display:flex}
+#viewer img{max-width:100%;max-height:100%}
+#viewer button{position:absolute;top:max(12px,env(safe-area-inset-top));right:12px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>📷 <span>Radar</span> – měření rychlosti</h1>
+    <button id="btnHist">📋 <span id="cnt">0</span></button>
+    <button id="btnSet">⚙️</button>
+  </header>
+  <div id="stage">
+    <video id="v" playsinline muted autoplay></video>
+    <canvas id="ov"></canvas>
+    <div id="status">Kamera neběží</div>
+    <div id="readout"><div class="v" id="spd">–</div><div class="u" id="spdInfo">km/h</div></div>
+  </div>
+  <div id="controls">
+    <button id="btnPause">⏸ Pauza</button>
+    <button id="btnManual">⏱ Ruční měření</button>
+    <button id="btnLock">🔓 Čáry</button>
+    <div id="zoomWrap">🔍 <input type="range" id="zoom"><span id="zoomVal"></span></div>
+  </div>
+</div>
+
+<div class="sheet" id="setSheet"><div class="box">
+  <h2>Nastavení <button data-close>✕</button></h2>
+  <label class="f">Vzdálenost mezi čarami A a B na silnici (metry)</label>
+  <input type="number" id="sDist" step="0.1" min="1" inputmode="decimal">
+  <div class="hint">Změř pásmem skutečnou vzdálenost mezi dvěma body na silnici, na které nastavíš čáry. Čím delší úsek (ideálně 15–30 m), tím přesnější měření.</div>
+  <label class="f">Rychlostní limit (km/h), 0 = nehlídat</label>
+  <input type="number" id="sLimit" step="1" min="0" inputmode="numeric">
+  <label class="f">Citlivost detekce: <b id="sSensVal"></b></label>
+  <input type="range" id="sSens" min="0" max="100">
+  <div class="hint">Když auto neodhalí, zvyš citlivost. Když měří i stíny, listí nebo chodce, sniž ji.</div>
+  <div class="row">
+    <div style="flex:1"><label class="f">Min. rychlost (km/h)</label><input type="number" id="sMin" min="1"></div>
+    <div style="flex:1"><label class="f">Max. rychlost (km/h)</label><input type="number" id="sMax" min="10"></div>
+  </div>
+  <label class="f row"><input type="checkbox" id="sSound" style="width:22px;height:22px"> Zvuk a vibrace po změření</label>
+  <button class="primary" style="width:100%;margin-top:16px;padding:12px" data-close>Hotovo</button>
+</div></div>
+
+<div class="sheet" id="histSheet"><div class="box">
+  <h2>Naměřené <span class="row"><button id="btnCsv">CSV</button><button id="btnClear" class="danger">Smazat vše</button><button data-close>✕</button></span></h2>
+  <div id="histList"></div>
+</div></div>
+
+<div id="viewer"><img id="viewImg" alt=""><button id="viewClose">✕</button></div>
+
+<div id="start">
+  <h2>📷 Radar – měření rychlosti</h2>
+  <div class="hint">Telefon změří čas, za který auto projede mezi dvěma body se známou vzdáleností, spočítá rychlost a vyfotí auto.</div>
+  <ol>
+    <li><b>Telefon dej na stativ nebo pevnou opěru</b> bokem k silnici, kolmo na směr jízdy. Během měření se nesmí hýbat.</li>
+    <li><b>Vyber si na silnici dva body</b> (sloupky, značky, okraj vjezdu…) a <b>změř mezi nimi vzdálenost</b>. Ideálně 15–30 m.</li>
+    <li><b>Posuň zelenou čáru A a modrou čáru B</b> přesně na tyto body. <b>Žlutý pás</b> nastav na výšku, kde jedou auta (tažením za jeho horní a dolní okraj).</li>
+    <li>V ⚙️ zadej vzdálenost a limit. Pak čáry zamkni 🔒.</li>
+    <li>Aplikace sama pozná průjezd, ukáže rychlost a vyfotí auto na druhé čáře. Měřit jde v obou směrech. Když automatika nezabere, použij ⏱ ruční měření: ťukni, když auto mine první bod, a znovu u druhého.</li>
+  </ol>
+  <div class="warn">⚠️ Jde o orientační měření, ne o certifikovaný měřič. Výsledek nemá právní váhu. Přesnost závisí na přesně změřené vzdálenosti a snímkové frekvenci kamery (typicky ±3–8 %). Fotky s SPZ a lidmi nezveřejňuj (GDPR).</div>
+  <button class="primary" id="btnStart">▶ Spustit kameru</button>
+</div>
+
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const video=$('#v'), ov=$('#ov'), octx=ov.getContext('2d');
+
+/* ---------- nastavení ---------- */
+const DEF={dist:15,limit:50,sens:50,lineA:.3,lineB:.7,bandTop:.35,bandBot:.75,minKmh:5,maxKmh:250,sound:true,locked:false};
+let S=Object.assign({},DEF,loadS());
+function loadS(){try{return JSON.parse(localStorage.getItem('radar.s')||'{}')}catch(e){return{}}}
+function saveS(){try{localStorage.setItem('radar.s',JSON.stringify(S))}catch(e){}}
+const pixThr=()=>40-S.sens*0.27;          // rozdíl jasu pixelu
+const ratioThr=()=>0.36-S.sens*0.0028;     // podíl změněných pixelů na čáře
+
+/* ---------- kamera ---------- */
+let stream=null,track=null,running=false,paused=false;
+const W=200; let H=112;
+const pc=document.createElement('canvas'); const pctx=pc.getContext('2d',{willReadFrequently:true});
+let cur=null,prev=null,hasPrev=false,actx=null,clockSrc=null;
+
+async function startCam(){
+  try{actx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:60}}});
+  }catch(e){
+    alert('Nepodařilo se spustit kameru: '+e.message+'\n\nPovol přístup ke kameře. Stránka musí běžet přes https nebo jako aplikace (APK).');
+    return;
+  }
+  video.srcObject=stream;
+  try{await video.play()}catch(e){}
+  await new Promise(r=>{if(video.videoWidth)r();else video.onloadedmetadata=r});
+  track=stream.getVideoTracks()[0];
+  H=Math.round(W*video.videoHeight/video.videoWidth);
+  pc.width=W;pc.height=H;cur=new Uint8Array(W*H);prev=new Uint8Array(W*H);hasPrev=false;
+  running=true;$('#start').style.display='none';
+  setupZoom();resize();wake();
+  startLoop();
+  const fps=(track.getSettings&&track.getSettings().frameRate)||'?';
+  setStatus('Čekám na vozidlo… ('+Math.round(fps)+' fps)');
+}
+
+function startLoop(){
+  if('requestVideoFrameCallback' in HTMLVideoElement.prototype){
+    const cb=(now,meta)=>{
+      if(running&&!paused){
+        if(clockSrc===null) clockSrc=(meta.captureTime!=null)?'cap':'media';
+        const t=clockSrc==='cap'&&meta.captureTime!=null?meta.captureTime/1000:meta.mediaTime;
+        frame(t);
+      }
+      video.requestVideoFrameCallback(cb);
+    };
+    video.requestVideoFrameCallback(cb);
+  }else{
+    let last=-1;
+    const cb=()=>{
+      if(running&&!paused&&video.currentTime!==last){last=video.currentTime;frame(performance.now()/1000)}
+      requestAnimationFrame(cb);
+    };
+    requestAnimationFrame(cb);
+  }
+}
+
+function setupZoom(){
+  try{
+    const c=track.getCapabilities?track.getCapabilities():{};
+    if(c.zoom&&c.zoom.max>c.zoom.min){
+      const z=$('#zoom');z.min=c.zoom.min;z.max=c.zoom.max;z.step=c.zoom.step||0.1;
+      z.value=(track.getSettings().zoom)||c.zoom.min;$('#zoomVal').textContent=(+z.value).toFixed(1)+'×';
+      $('#zoomWrap').style.display='flex';
+      z.oninput=()=>{track.applyConstraints({advanced:[{zoom:+z.value}]}).catch(()=>{});$('#zoomVal').textContent=(+z.value).toFixed(1)+'×';resetDet()};
+    }
+  }catch(e){}
+}
+let wakeLock=null;
+async function wake(){try{wakeLock=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&running)wake()});
+
+/* ---------- detekce ---------- */
+const det={A:{on:false,r:0,t:0,lastAct:-1e9},B:{on:false,r:0,t:0,lastAct:-1e9}};
+let state={m:'idle'},levels={A:0,B:0,g:0};
+function resetDet(){state={m:'idle'};for(const k of['A','B'])Object.assign(det[k],{on:false,r:0,t:0});hasPrev=false}
+
+function frame(t){
+  pctx.drawImage(video,0,0,W,H);
+  const d=pctx.getImageData(0,0,W,H).data;
+  for(let i=0,j=0;i<cur.length;i++,j+=4)cur[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8;
+  if(hasPrev){
+    const pt=pixThr();
+    const rA=ratioAt(S.lineA,pt),rB=ratioAt(S.lineB,pt),g=globalRatio(pt);
+    levels={A:rA,B:rB,g};
+    step('A',rA,t,g);step('B',rB,t,g);tick(t);
+  }
+  const tmp=prev;prev=cur;cur=tmp;hasPrev=true;
+}
+function ratioAt(frac,pt){
+  const xc=Math.round(frac*(W-1));const x0=Math.max(0,xc-1),x1=Math.min(W-1,xc+1);
+  const y0=Math.round(S.bandTop*(H-1)),y1=Math.round(S.bandBot*(H-1));
+  let n=0,c=0;
+  for(let y=y0;y<=y1;y++){const row=y*W;for(let x=x0;x<=x1;x++){n++;if(Math.abs(cur[row+x]-prev[row+x])>pt)c++}}
+  return n?c/n:0;
+}
+function globalRatio(pt){
+  let n=0,c=0;for(let i=0;i<cur.length;i+=7){n++;if(Math.abs(cur[i]-prev[i])>pt)c++}return c/n;
+}
+function step(k,r,t,g){
+  const D=det[k],thr=ratioThr();
+  if(r>=thr*0.4)D.lastAct=t;
+  if(!D.on&&r>=thr){
+    D.on=true;
+    let tc=t;
+    if(D.t>0&&r>D.r&&D.r<thr)tc=D.t+(thr-D.r)/(r-D.r)*(t-D.t); // dopočet mezi snímky
+    if(g<0.45)onCross(k,tc,t);   // celý obraz se hýbe = otřes telefonu, ignorovat
+  }else if(D.on&&r<thr*0.4)D.on=false;
+  D.r=r;D.t=t;
+}
+function onCross(k,tc,t){
+  if(state.m==='cool')return;
+  if(state.m==='idle'){state={m:'run',first:k,t0:tc};setStatus('🚗 Vozidlo na čáře '+k+'…');return}
+  if(state.m==='run'){
+    if(k===state.first)return;
+    const dt=tc-state.t0,kmh=S.dist/dt*3.6;
+    if(dt>0&&kmh>=S.minKmh&&kmh<=S.maxKmh)measured(kmh,dt,state.first,false);
+    else setStatus('Neplatné měření ('+(isFinite(kmh)?kmh.toFixed(0):'?')+' km/h) – mimo rozsah');
+    state={m:'cool',until:t+Math.max(1,dt*1.5)};
+  }
+}
+function tick(t){
+  if(state.m==='run'){
+    if(t-state.t0>S.dist/(S.minKmh/3.6)){state={m:'idle'};setStatus('Čekám na vozidlo…')}
+  }else if(state.m==='cool'){
+    const quiet=t-Math.max(det.A.lastAct,det.B.lastAct);
+    if(t>state.until&&!det.A.on&&!det.B.on&&quiet>0.4){state={m:'idle'};setStatus('Čekám na vozidlo…')}
+  }
+}
+
+/* ---------- výsledek ---------- */
+async function measured(kmh,dt,first,manual){
+  const dir=manual?'':((first==='A')===(S.lineA<S.lineB)?'→':'←');
+  const over=S.limit>0&&kmh>S.limit;
+  const blobP=snapshot(kmh,dt,dir,over,manual); // foto hned v okamžiku průjezdu
+  showReadout(kmh,dt,dir,over,manual);
+  beep(over);
+  setStatus((over?'🚨 ':'✅ ')+kmh.toFixed(0)+' km/h '+dir+' – uloženo');
+  const photo=await blobP;
+  await dbAdd({ts:Date.now(),kmh:Math.round(kmh*10)/10,dt,dist:S.dist,dir,limit:S.limit,over,manual:!!manual,photo});
+  updCount();
+}
+function showReadout(kmh,dt,dir,over,manual){
+  const e=$('#spd');e.textContent=kmh.toFixed(0);e.classList.toggle('over',over);
+  $('#spdInfo').textContent='km/h '+dir+' · '+dt.toFixed(2)+' s'+(manual?' · ručně':'');
+}
+function snapshot(kmh,dt,dir,over,manual){
+  const c=document.createElement('canvas');c.width=video.videoWidth;c.height=video.videoHeight;
+  const x=c.getContext('2d');x.drawImage(video,0,0);
+  const s=c.width/1000;
+  if(!manual){
+    x.strokeStyle='rgba(255,255,255,.7)';x.lineWidth=2*s;x.setLineDash([10*s,8*s]);
+    for(const f of[S.lineA,S.lineB]){x.beginPath();x.moveTo(f*c.width,S.bandTop*c.height);x.lineTo(f*c.width,S.bandBot*c.height);x.stroke()}
+    x.setLineDash([]);
+  }
+  const bh=70*s;x.fillStyle='rgba(0,0,0,.7)';x.fillRect(0,c.height-bh,c.width,bh);
+  x.textBaseline='middle';
+  x.fillStyle=over?'#ff4d4d':'#4dff88';x.font='bold '+(44*s)+'px sans-serif';
+  const sp=kmh.toFixed(0)+' km/h';x.fillText(sp,20*s,c.height-bh/2);
+  const w=x.measureText(sp).width;
+  x.fillStyle='#fff';x.font=(21*s)+'px sans-serif';
+  const info=[new Date().toLocaleString('cs-CZ'),manual?'ruční měření':'úsek '+S.dist+' m',dt.toFixed(3)+' s',S.limit?'limit '+S.limit+' km/h':'',dir].filter(Boolean).join('  ·  ');
+  x.fillText(info,40*s+w,c.height-bh/2);
+  return new Promise(res=>c.toBlob(b=>res(b),'image/jpeg',0.88));
+}
+function beep(over){
+  if(!S.sound)return;
+  try{
+    if(actx){const n=over?3:1;for(let i=0;i<n;i++){const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=over?1400:880;o.connect(g);g.connect(actx.destination);const t=actx.currentTime+i*0.18;g.gain.setValueAtTime(0.25,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.14);o.start(t);o.stop(t+0.15)}}
+  }catch(e){}
+  try{navigator.vibrate&&navigator.vibrate(over?[120,60,120,60,120]:80)}catch(e){}
+}
+
+/* ---------- ruční měření ---------- */
+let manT0=null;
+$('#btnManual').onclick=()=>{
+  if(!running)return;
+  const now=performance.now()/1000,b=$('#btnManual');
+  if(manT0===null){manT0=now;b.textContent='⏹ STOP (bod 2)';b.classList.add('danger');setStatus('⏱ Ruční měření běží…')}
+  else{
+    const dt=now-manT0;manT0=null;b.textContent='⏱ Ruční měření';b.classList.remove('danger');
+    const kmh=S.dist/dt*3.6;
+    if(dt>0.05)measured(kmh,dt,null,true);
+  }
+};
+
+/* ---------- překryv a tažení čar ---------- */
+function vrect(){
+  const cw=ov.clientWidth,ch=ov.clientHeight,vw=video.videoWidth||16,vh=video.videoHeight||9;
+  const s=Math.min(cw/vw,ch/vh),w=vw*s,h=vh*s;return{x:(cw-w)/2,y:(ch-h)/2,w,h};
+}
+function resize(){const dpr=devicePixelRatio||1;ov.width=ov.clientWidth*dpr;ov.height=ov.clientHeight*dpr;octx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);
+function ln(x0,y0,x1,y1){octx.beginPath();octx.moveTo(x0,y0);octx.lineTo(x1,y1);octx.stroke()}
+function draw(){
+  octx.clearRect(0,0,ov.clientWidth,ov.clientHeight);
+  if(running){
+    const r=vrect(),y0=r.y+S.bandTop*r.h,y1=r.y+S.bandBot*r.h,thr=ratioThr();
+    octx.fillStyle='rgba(255,220,0,.07)';octx.fillRect(r.x,y0,r.w,y1-y0);
+    octx.strokeStyle='rgba(255,220,0,.7)';octx.lineWidth=1.5;octx.setLineDash([6,6]);ln(r.x,y0,r.x+r.w,y0);ln(r.x,y1,r.x+r.w,y1);octx.setLineDash([]);
+    for(const k of['A','B']){
+      const x=r.x+S['line'+k]*r.w,col=det[k].on?'#ff3b3b':(k==='A'?'#3bff8a':'#3bb4ff');
+      octx.strokeStyle=col;octx.globalAlpha=.35;octx.lineWidth=1;ln(x,r.y,x,r.y+r.h);
+      octx.globalAlpha=1;octx.lineWidth=4;ln(x,y0,x,y1);
+      octx.fillStyle=col;octx.beginPath();octx.arc(x,y0-16,13,0,7);octx.fill();
+      octx.fillStyle='#000';octx.font='bold 15px sans-serif';octx.textAlign='center';octx.textBaseline='middle';octx.fillText(k,x,y0-16);
+      const lv=Math.min(1,levels[k]/thr);octx.fillStyle=col;octx.fillRect(x+6,y1-(y1-y0)*lv,5,(y1-y0)*lv);
+    }
+    const xa=r.x+S.lineA*r.w,xb=r.x+S.lineB*r.w;
+    octx.fillStyle='#fff';octx.font='bold 14px sans-serif';octx.textAlign='center';octx.textBaseline='middle';
+    octx.fillText('↔ '+S.dist+' m',(xa+xb)/2,y1+16);
+    if(!S.locked){octx.fillStyle='rgba(255,255,255,.75)';octx.font='12px sans-serif';octx.fillText('Tažením posuň čáry A, B a okraje žlutého pásu',r.x+r.w/2,r.y+r.h-14)}
+    if(paused){octx.fillStyle='rgba(0,0,0,.5)';octx.fillRect(r.x,r.y,r.w,r.h);octx.fillStyle='#fff';octx.font='bold 28px sans-serif';octx.fillText('⏸ PAUZA',r.x+r.w/2,r.y+r.h/2)}
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+let drag=null;
+function ppos(e){const b=ov.getBoundingClientRect();return{x:e.clientX-b.left,y:e.clientY-b.top}}
+ov.addEventListener('pointerdown',e=>{
+  if(S.locked||!running)return;
+  const r=vrect(),p=ppos(e),c=[
+    ['lineA',Math.abs(p.x-(r.x+S.lineA*r.w))],
+    ['lineB',Math.abs(p.x-(r.x+S.lineB*r.w))],
+    ['bandTop',Math.abs(p.y-(r.y+S.bandTop*r.h))],
+    ['bandBot',Math.abs(p.y-(r.y+S.bandBot*r.h))]
+  ].sort((a,b)=>a[1]-b[1]);
+  if(c[0][1]<40){drag=c[0][0];ov.setPointerCapture(e.pointerId)}
+});
+ov.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  const r=vrect(),p=ppos(e);
+  if(drag==='lineA'||drag==='lineB')S[drag]=Math.min(.98,Math.max(.02,(p.x-r.x)/r.w));
+  else{
+    let v=Math.min(.98,Math.max(.02,(p.y-r.y)/r.h));
+    if(drag==='bandTop')v=Math.min(v,S.bandBot-.05);else v=Math.max(v,S.bandTop+.05);
+    S[drag]=v;
+  }
+  resetDet();
+});
+ov.addEventListener('pointerup',()=>{if(drag){drag=null;saveS()}});
+ov.addEventListener('pointercancel',()=>{drag=null});
+
+/* ---------- ovládání ---------- */
+function setStatus(t){$('#status').textContent=t}
+$('#btnStart').onclick=startCam;
+$('#btnPause').onclick=()=>{
+  paused=!paused;$('#btnPause').textContent=paused?'▶ Pokračovat':'⏸ Pauza';$('#btnPause').classList.toggle('on',paused);
+  resetDet();setStatus(paused?'Pauza':'Čekám na vozidlo…');
+};
+function updLock(){$('#btnLock').textContent=S.locked?'🔒 Zamčeno':'🔓 Čáry';$('#btnLock').classList.toggle('on',S.locked)}
+$('#btnLock').onclick=()=>{S.locked=!S.locked;saveS();updLock()};
+updLock();
+
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('.sheet').classList.remove('open'));
+document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s)s.classList.remove('open')}));
+
+$('#btnSet').onclick=()=>{
+  $('#sDist').value=S.dist;$('#sLimit').value=S.limit;$('#sSens').value=S.sens;$('#sSensVal').textContent=S.sens;
+  $('#sMin').value=S.minKmh;$('#sMax').value=S.maxKmh;$('#sSound').checked=S.sound;
+  $('#setSheet').classList.add('open');
+};
+const num=(id,key,min)=>$(id).addEventListener('input',e=>{const v=parseFloat(String(e.target.value).replace(',','.'));if(isFinite(v)&&v>=min){S[key]=v;saveS();resetDet()}});
+num('#sDist','dist',0.5);num('#sLimit','limit',0);num('#sMin','minKmh',1);num('#sMax','maxKmh',10);
+$('#sSens').addEventListener('input',e=>{S.sens=+e.target.value;$('#sSensVal').textContent=S.sens;saveS()});
+$('#sSound').addEventListener('change',e=>{S.sound=e.target.checked;saveS()});
+
+/* ---------- úložiště (IndexedDB) ---------- */
+let db=null;const mem=[];
+function dbOpen(){return new Promise(res=>{try{const r=indexedDB.open('radar',1);r.onupgradeneeded=()=>r.result.createObjectStore('m',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>{db=r.result;res()};r.onerror=()=>res()}catch(e){res()}})}
+function dbAdd(rec){
+  if(!db){rec.id=Date.now();mem.push(rec);return Promise.resolve()}
+  return new Promise(res=>{try{const tx=db.transaction('m','readwrite');tx.objectStore('m').add(rec);tx.oncomplete=res;tx.onerror=()=>{rec.id=Date.now();mem.push(rec);res()}}catch(e){rec.id=Date.now();mem.push(rec);res()}});
+}
+function dbAll(){
+  if(!db)return Promise.resolve(mem.slice());
+  return new Promise(res=>{try{const r=db.transaction('m').objectStore('m').getAll();r.onsuccess=()=>res(r.result.concat(mem));r.onerror=()=>res(mem.slice())}catch(e){res(mem.slice())}});
+}
+function dbDel(id){
+  const i=mem.findIndex(m=>m.id===id);if(i>=0){mem.splice(i,1);return Promise.resolve()}
+  if(!db)return Promise.resolve();
+  return new Promise(res=>{const tx=db.transaction('m','readwrite');tx.objectStore('m').delete(id);tx.oncomplete=res;tx.onerror=res});
+}
+function dbClear(){
+  mem.length=0;if(!db)return Promise.resolve();
+  return new Promise(res=>{const tx=db.transaction('m','readwrite');tx.objectStore('m').clear();tx.oncomplete=res;tx.onerror=res});
+}
+async function updCount(){$('#cnt').textContent=(await dbAll()).length}
+
+/* ---------- uložení / sdílení (web i Android APK) ---------- */
+const isNative=!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform());
+let FS=null,SH=null;
+if(isNative){try{FS=Capacitor.registerPlugin('Filesystem');SH=Capacitor.registerPlugin('Share')}catch(e){}}
+function blobToB64(b){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]);r.onerror=rej;r.readAsDataURL(b)})}
+async function shareBlob(blob,name,text){
+  if(isNative&&FS&&SH){
+    const w=await FS.writeFile({path:name,data:await blobToB64(blob),directory:'CACHE'});
+    await SH.share({title:'Měření rychlosti',text,files:[w.uri]});return;
+  }
+  const file=new File([blob],name,{type:blob.type});
+  if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file],title:'Měření rychlosti',text});
+}
+async function saveBlob(blob,name){
+  if(isNative&&FS){
+    try{
+      await FS.writeFile({path:'Radar/'+name,data:await blobToB64(blob),directory:'DOCUMENTS',recursive:true});
+      alert('Uloženo do složky Dokumenty/Radar:\n'+name);
+    }catch(e){
+      try{await shareBlob(blob,name,name)}catch(e2){alert('Uložení se nepodařilo: '+(e.message||e))}
+    }
+    return;
+  }
+  const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),5000);
+}
+const canShareWeb=!!(navigator.canShare&&navigator.canShare({files:[new File(['x'],'x.jpg',{type:'image/jpeg'})]}));
+
+/* ---------- historie ---------- */
+let urls=[];
+const fmtD=ts=>new Date(ts).toLocaleString('cs-CZ');
+const fname=r=>{const d=new Date(r.ts),p=n=>String(n).padStart(2,'0');return 'radar_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+'_'+Math.round(r.kmh)+'kmh.jpg'};
+async function renderHist(){
+  urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
+  const list=(await dbAll()).sort((a,b)=>b.ts-a.ts),box=$('#histList');box.innerHTML='';
+  if(!list.length){box.innerHTML='<div class="hint">Zatím žádné měření.</div>';return}
+  for(const r of list){
+    const u=r.photo?URL.createObjectURL(r.photo):'';if(u)urls.push(u);
+    const el=document.createElement('div');el.className='rec';
+    el.innerHTML='<img alt=""><div class="i"><b class="'+(r.over?'over':'')+'">'+Math.round(r.kmh)+' km/h</b> '+(r.dir||'')+'<br>'+fmtD(r.ts)+'<br>'+(r.manual?'ručně':'úsek '+r.dist+' m')+' · '+r.dt.toFixed(2)+' s'+(r.limit?' · limit '+r.limit:'')+'</div><div class="a"><button data-a="dl">⬇ Uložit</button><button data-a="sh">↗ Sdílet</button><button data-a="del" class="danger">🗑</button></div>';
+    const img=el.querySelector('img');img.src=u;img.onclick=()=>{$('#viewImg').src=u;$('#viewer').classList.add('open')};
+    el.querySelector('[data-a=dl]').onclick=()=>{if(r.photo)saveBlob(r.photo,fname(r))};
+    const sh=el.querySelector('[data-a=sh]');
+    if(r.photo&&(isNative||canShareWeb))sh.onclick=()=>shareBlob(r.photo,fname(r),Math.round(r.kmh)+' km/h – '+fmtD(r.ts)).catch(()=>{});
+    else sh.remove();
+    el.querySelector('[data-a=del]').onclick=async()=>{if(confirm('Smazat toto měření?')){await dbDel(r.id);renderHist();updCount()}};
+    box.appendChild(el);
+  }
+}
+$('#btnHist').onclick=()=>{renderHist();$('#histSheet').classList.add('open')};
+$('#viewClose').onclick=()=>$('#viewer').classList.remove('open');
+$('#btnClear').onclick=async()=>{if(confirm('Opravdu smazat všechna měření a fotky?')){await dbClear();renderHist();updCount()}};
+$('#btnCsv').onclick=async()=>{
+  const list=(await dbAll()).sort((a,b)=>a.ts-b.ts);
+  const rows=[['datum_cas','rychlost_kmh','limit_kmh','prekroceno','usek_m','cas_s','smer','rucne','foto']];
+  for(const r of list)rows.push([fmtD(r.ts),String(r.kmh).replace('.',','),r.limit||'',r.over?'ano':'ne',String(r.dist).replace('.',','),r.dt.toFixed(3).replace('.',','),r.dir||'',r.manual?'ano':'ne',fname(r)]);
+  const csv='﻿'+rows.map(r=>r.join(';')).join('\r\n');
+  saveBlob(new Blob([csv],{type:'text/csv'}),'mereni_rychlosti.csv');
+};
+
+dbOpen().then(updCount);
+</script>
+</body>
+</html>

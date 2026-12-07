@@ -1,0 +1,63 @@
+name: Sestavit APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Připravit Capacitor projekt
+        run: |
+          mkdir -p build/www
+          cp index.html build/www/index.html
+          cd build
+          npm init -y > /dev/null
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/filesystem@6 @capacitor/share@6
+          npx cap init "Radar" cz.prochazka.radar --web-dir=www
+          npx cap add android
+          npx cap sync android
+
+      - name: Oprávnění pro kameru
+        run: |
+          M=build/android/app/src/main/AndroidManifest.xml
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />#' $M
+          grep -q CAMERA $M
+          cat $M
+
+      - name: Sestavit APK
+        run: |
+          cd build/android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../Radar.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Radar-APK
+          path: Radar.apk
+
+      - name: Vydat ke stažení
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Radar ${{ github.run_number }}
+          body: Stáhni soubor Radar.apk a nainstaluj ho v telefonu.
+          files: Radar.apk
+          make_latest: true
